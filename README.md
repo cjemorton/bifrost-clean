@@ -1,77 +1,54 @@
 # bifrost-clean
 
-A derived image of [Bifrost](https://github.com/maximhq/bifrost) with the sales surfaces removed.
+A patched image of [Bifrost](https://github.com/maximhq/bifrost) with the sales surfaces removed.
 
-This repo holds no Bifrost source. It holds a patcher and a build pipeline.
-The pipeline clones an upstream tag, applies the patch, and builds the image.
+No Bifrost source lives in this repo. It contains a patcher (`patches/clean-sales-stubs.py`) and a GitHub Actions build that clones an upstream tag, applies the patch, and pushes an image to GHCR.
 
-## What the patch removes
+## What the patch does
 
-1. The book-a-demo button in `contactUsView.tsx`.
-2. The production-setup promo card in `sidebar.tsx`.
-3. Enterprise-only top-level sidebar items.
-4. Enterprise-only sidebar subitems.
+Four edits to the WebUI source:
 
-The patch keeps every route and every page. It does not delete files.
+1. Removes the book-a-demo button in `contactUsView.tsx`.
+2. Removes the production-setup promo card in `sidebar.tsx`.
+3. Hides enterprise-only top-level sidebar items (`enterpriseOnly` flag).
+4. Hides enterprise-only sidebar subitems.
 
-## Why a patch and not a fork
+All routes and pages are kept and no files are deleted. Open-source governance features (Virtual Keys, Teams, Customers) stay visible.
 
-The WebUI ships inside the Go binary. `transports/bifrost-http/main.go` embeds it with `//go:embed all:ui`.
-There is no `ui/` folder at runtime. A sidecar cannot edit files inside the binary.
-A source patch plus a rebuild is the only clean method.
+A source patch is used because the WebUI is embedded in the Go binary (`//go:embed all:ui`) and cannot be edited at runtime.
 
-## Governance items that stay
+Each anchor must match exactly one line; a mismatch fails the patcher and stops the build.
 
-Virtual Keys, Teams, and Customers are open-source features. They have no `enterpriseOnly` flag. They stay visible.
-The vendor flag `enterpriseOnly` is the classifier. There is no hand-written list.
+## Run the patcher locally
 
-Hidden items are Org Chart, Users, Business Units, User Provisioning, Roles and Permissions
-and Access Profiles, Projects, and Audit Logs. That is 8 of 11 governance items.
-
-## Run the patch locally
-
-    BIFROST_UI_DIR=/path/to/src/ui python3 patches/clean-sales-stubs.py
-
-The patcher makes 4 edits. Each anchor must resolve exactly once.
-Any other count exits non-zero. A bad patch fails the build. That is the fail-safe.
+```
+BIFROST_UI_DIR=/path/to/bifrost/ui python3 patches/clean-sales-stubs.py
+```
 
 ## Build
 
-A push to `main` rebuilds only when a file under `patches/` changes.
-A README or docs commit does not start a build.
+Trigger the workflow with an upstream tag (default `transports/v2.8.0`):
 
-Start the workflow by hand and give the upstream tag:
+```
+gh workflow run build.yml -f tag=transports/v2.8.0
+```
 
-    gh workflow run build.yml -f tag=transports/v2.8.0
+Pushes to `main` also build when a file under `patches/` changes.
 
-The workflow builds `linux/arm64` on `ubuntu-24.04-arm` and pushes to GHCR:
+Output is a `linux/arm64` image published to GHCR:
 
 - `ghcr.io/cjemorton/bifrost-clean:transports-v2.8.0`
 - `ghcr.io/cjemorton/bifrost-clean:latest`
 
-## Built and verified
+## Use
 
-The first build of `transports/v2.8.0` passed. All four edits applied. The typecheck passed.
+```
+image: ghcr.io/cjemorton/bifrost-clean:transports-v2.8.0
+```
 
-| Item | Value |
-|---|---|
-| Digest | `sha256:94b607b53b333c1300bcdfe38f3843216323ed7bcbb0f88fa2ba0b1dc9babfb9` |
-| Platform | `linux/arm64` |
-| Build time | about 4 minutes |
+## Fixing a broken patch
 
-Pin the image by digest. A digest cannot change under you.
-
-## Use the image
-
-Replace the image reference in the Coolify stack `bifrost_weaviate`:
-
-    image: ghcr.io/cjemorton/bifrost-clean:transports-v2.8.0
-
-## When an upstream release breaks a patch
-
-The build stops with `ANCHOR MISMATCH` and names the failed edit.
-Open the upstream file at the new tag and find the new text for that anchor.
-Update the one anchor in `patches/clean-sales-stubs.py`. Push. The build runs again.
+When a new upstream release changes the code, the build fails with `ANCHOR MISMATCH` and names the failed edit. Update that anchor in `patches/clean-sales-stubs.py` and push.
 
 ## Anchors
 
