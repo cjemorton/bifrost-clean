@@ -9,6 +9,8 @@ on:
         default: 'transports/v2.8.0'
   push:
     branches: [main]
+    paths:
+      - 'patches/**'
 
 env:
   UPSTREAM: https://github.com/maximhq/bifrost

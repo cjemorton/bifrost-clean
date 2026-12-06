@@ -37,6 +37,9 @@ Any other count exits non-zero. A bad patch fails the build. That is the fail-sa
 
 ## Build
 
+A push to `main` rebuilds only when a file under `patches/` changes.
+A README or docs commit does not start a build.
+
 Start the workflow by hand and give the upstream tag:
 
     gh workflow run build.yml -f tag=transports/v2.8.0
