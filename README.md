@@ -46,6 +46,18 @@ The workflow builds `linux/arm64` on `ubuntu-24.04-arm` and pushes to GHCR:
 - `ghcr.io/cjemorton/bifrost-clean:transports-v2.8.0`
 - `ghcr.io/cjemorton/bifrost-clean:latest`
 
+## Built and verified
+
+The first build of `transports/v2.8.0` passed. All four edits applied. The typecheck passed.
+
+| Item | Value |
+|---|---|
+| Digest | `sha256:94b607b53b333c1300bcdfe38f3843216323ed7bcbb0f88fa2ba0b1dc9babfb9` |
+| Platform | `linux/arm64` |
+| Build time | about 4 minutes |
+
+Pin the image by digest. A digest cannot change under you.
+
 ## Use the image
 
 Replace the image reference in the Coolify stack `bifrost_weaviate`:
