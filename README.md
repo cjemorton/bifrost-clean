@@ -27,13 +27,17 @@ BIFROST_UI_DIR=/path/to/bifrost/ui python3 patches/clean-sales-stubs.py
 
 ## Build
 
-Trigger the workflow with an upstream tag (default `transports/v2.8.0`):
+The build tracks upstream automatically. A daily cron picks the newest stable `transports/vX.Y.Z` tag and builds it only if that version is not already in GHCR, so `:latest` never moves backwards.
+
+Manual trigger (blank `tag` = newest upstream release):
 
 ```
+gh workflow run build.yml
 gh workflow run build.yml -f tag=transports/v2.8.0
+gh workflow run build.yml -f tag=transports/v2.8.0 -f force=true
 ```
 
-Pushes to `main` also build when a file under `patches/` changes.
+Pushes to `main` also build when a file under `patches/` or the workflow itself changes.
 
 Output is a `linux/arm64` image published to GHCR:
 
@@ -42,13 +46,17 @@ Output is a `linux/arm64` image published to GHCR:
 
 ## Use
 
+Pin the version tag in production:
+
 ```
 image: ghcr.io/cjemorton/bifrost-clean:transports-v2.8.0
 ```
 
+Pinning means a new upstream release is built automatically but deployed only when you change this line. Use `:latest` instead if you want releases to deploy on their own.
+
 ## Fixing a broken patch
 
-When a new upstream release changes the code, the build fails with `ANCHOR MISMATCH` and names the failed edit. Update that anchor in `patches/clean-sales-stubs.py` and push.
+When a new upstream release changes the code, the build fails with `ANCHOR MISMATCH` and names the failed edit; the previous image stays in place. Update that anchor in `patches/clean-sales-stubs.py` and push.
 
 ## Anchors
 

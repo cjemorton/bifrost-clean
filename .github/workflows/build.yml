@@ -1,49 +1,104 @@
 name: build
 
 on:
+  schedule:
+    # Daily at 04:17 UTC: pick up new upstream transports releases.
+    - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Upstream tag, for example transports/v2.8.0'
-        required: true
-        default: 'transports/v2.8.0'
+        description: 'Upstream tag, for example transports/v2.8.0 (blank = newest release)'
+        required: false
+      force:
+        description: 'Rebuild even if this version is already published'
+        type: boolean
+        required: false
+        default: false
   push:
     branches: [main]
     paths:
       - 'patches/**'
+      - '.github/workflows/build.yml'
 
 env:
   UPSTREAM: https://github.com/maximhq/bifrost
   IMAGE: ghcr.io/cjemorton/bifrost-clean
+  PACKAGE: bifrost-clean
 
 permissions:
   contents: read
   packages: write
 
 jobs:
+  resolve:
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      slug: ${{ steps.pick.outputs.slug }}
+      version: ${{ steps.pick.outputs.version }}
+      build: ${{ steps.pick.outputs.build }}
+    steps:
+      - name: Pick newest upstream release and check GHCR
+        id: pick
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "${REQUESTED_TAG:-}" ]; then
+            TAG="$REQUESTED_TAG"
+            echo "Using requested tag: $TAG"
+          else
+            # Only stable semver tags (no prereleases / custom suffixes),
+            # sorted numerically so 2.10.0 ranks above 2.9.0.
+            TAG=$(gh api 'repos/maximhq/bifrost/tags?per_page=100' \
+              --jq '[.[].name
+                    | select(startswith("transports/v"))
+                    | select(test("^transports/v[0-9]+\\.[0-9]+\\.[0-9]+$"))]
+                   | sort_by(ltrimstr("transports/v") | split(".") | map(tonumber))
+                   | last')
+            echo "Newest upstream release: $TAG"
+          fi
+
+          if [ -z "${TAG:-}" ] || [ "$TAG" = "null" ]; then
+            echo 'ERROR: no upstream transports tag found' >&2
+            exit 1
+          fi
+
+          SLUG=$(printf '%s' "$TAG" | tr '/' '-')
+          VERSION=${TAG#transports/v}
+
+          # Skip the build when this exact tag is already in GHCR.
+          # Rebuilding would repoint :latest and burn runner minutes.
+          BUILD=true
+          if [ "${FORCE:-false}" = "true" ]; then
+            echo 'force=true, rebuilding anyway'
+          elif gh api "user/packages/container/$PACKAGE/versions" \
+                 --jq '.[].metadata.container.tags[]' 2>/dev/null \
+                 | grep -qx "$SLUG"; then
+            echo "$SLUG already published, skipping build"
+            BUILD=false
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "slug=$SLUG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "$TAG -> $SLUG (version $VERSION, build=$BUILD)"
+
   build:
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Checkout patcher repo
         uses: actions/checkout@v4
 
-      - name: Resolve tag, slug, and version
-        id: tag
-        env:
-          RAW_TAG: ${{ inputs.tag }}
-        run: |
-          set -euo pipefail
-          TAG="${RAW_TAG:-transports/v2.8.0}"
-          SLUG=$(printf '%s' "$TAG" | tr '/' '-')
-          VERSION=${TAG#transports/v}
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "slug=$SLUG" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG slug=$SLUG version=$VERSION"
-
       - name: Clone upstream at tag
         env:
-          TAG: ${{ steps.tag.outputs.tag }}
+          TAG: ${{ needs.resolve.outputs.tag }}
         run: |
           set -euo pipefail
           git clone --depth 1 --branch "$TAG" "$UPSTREAM" src
@@ -83,7 +138,12 @@ jobs:
           platforms: linux/arm64
           push: true
           build-args: |
-            VERSION=${{ steps.tag.outputs.version }}
+            VERSION=${{ needs.resolve.outputs.version }}
           tags: |
-            ${{ env.IMAGE }}:${{ steps.tag.outputs.slug }}
+            ${{ env.IMAGE }}:${{ needs.resolve.outputs.slug }}
             ${{ env.IMAGE }}:latest
+
+      - name: Report published image
+        run: |
+          echo "Published ${{ env.IMAGE }}:${{ needs.resolve.outputs.slug }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Upstream tag: ${{ needs.resolve.outputs.tag }}" >> "$GITHUB_STEP_SUMMARY"
