@@ -1,0 +1,87 @@
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upstream tag, for example transports/v2.8.0'
+        required: true
+        default: 'transports/v2.8.0'
+  push:
+    branches: [main]
+
+env:
+  UPSTREAM: https://github.com/maximhq/bifrost
+  IMAGE: ghcr.io/cjemorton/bifrost-clean
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout patcher repo
+        uses: actions/checkout@v4
+
+      - name: Resolve tag, slug, and version
+        id: tag
+        env:
+          RAW_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${RAW_TAG:-transports/v2.8.0}"
+          SLUG=$(printf '%s' "$TAG" | tr '/' '-')
+          VERSION=${TAG#transports/v}
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "slug=$SLUG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG slug=$SLUG version=$VERSION"
+
+      - name: Clone upstream at tag
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "$TAG" "$UPSTREAM" src
+
+      - name: Apply sales-surface patch
+        run: |
+          set -euo pipefail
+          BIFROST_UI_DIR=src/ui python3 patches/clean-sales-stubs.py
+
+      - name: Fail if any Calendly link remains
+        run: |
+          set -euo pipefail
+          if grep -rn 'calendly.com' src/ui --include='*.tsx' --include='*.ts'; then
+            echo 'ERROR: a Calendly link survived the patch' >&2
+            exit 1
+          fi
+          echo 'No Calendly links remain.'
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push arm64 image
+        uses: docker/build-push-action@v6
+        with:
+          context: src
+          file: src/transports/Dockerfile
+          platforms: linux/arm64
+          push: true
+          build-args: |
+            VERSION=${{ steps.tag.outputs.version }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.tag.outputs.slug }}
+            ${{ env.IMAGE }}:latest
